@@ -30,3 +30,16 @@ orenzi_account_roles = ["Platform Admin"]
 ```
 
 Club code keeps importing `orenzi_core.plan`, which is this module under its old name.
+
+## Orenzi POS till grants
+
+On a POS site, `bridges/pos.py` turns each snapshot into `orenzi_pos_plan` and `orenzi_pos_max_terminals` as
+before. When the control plane holds the vendor's grant key (`orenzi_pos_grant_private_key` in **its own** site
+config), a POS snapshot also carries `pos_grant`: `{"grant": <text>, "signature": <base64>}`, a version 2 grant
+the control plane signed for this shop's tills, inside the HMAC-signed snapshot. The bridge then hands it to the POS
+app's `orenzi_pos.entitlement.site.keep_grant`, which checks it with `orenzi_pos_grant_public_key` (the public half,
+put in this site's config by the control plane's provisioning) and keeps it for the tills. A refusal or an error is
+written to the Error Log and never stops the plan from being stored; a POS app without `keep_grant` is skipped.
+
+**Tills first.** Version 2 grants are read only by tills built after `0.1.0-pilot.10`: the key goes on the control
+site only after the shops' tills run such a build.
