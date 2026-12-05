@@ -24,6 +24,8 @@ import frappe
 # orenzi_saas.pos_grant has the same tiers for the grant it signs (its tests compare them): change both together
 SILVER = ("batch_expiry", "loyalty", "messaging", "dynamic_upi_qr", "tally_import", "erp_accounting")
 GOLD = (*SILVER, "erp_hr", "online_ordering", "e_invoicing", "multi_store")
+# keep_grant's answer for a site not yet given the public key: expected, not an error, so not logged on every push
+QUIET_REASONS = frozenset({"grant.no_public_key"})
 NO_CAP = 999  # what "no terminal cap" becomes for the POS app, which wants a whole number
 # ERPNext and POS records a suspended shop may not change; Core, Desk and e-mail stay usable so people can sign in
 READ_ONLY_MODULES = (
@@ -97,6 +99,8 @@ def hand_over_grant(signed) -> None:
 	except Exception:
 		frappe.log_error(title="Orenzi POS grant not kept")
 		return
+	if isinstance(result, dict) and result.get("reason") in QUIET_REASONS:
+		return  # the site was not given the public key yet: it stays on its configuration, as before
 	if not (isinstance(result, dict) and result.get("ok")):
 		frappe.log_error(title="Orenzi POS grant not kept", message=json.dumps(result, default=str)[:1000])
 

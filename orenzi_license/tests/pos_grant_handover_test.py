@@ -135,6 +135,12 @@ def test_a_refused_grant_is_logged_and_nothing_raises(world):
 	assert json.loads(message) == {"ok": False, "reason": "grant.bad_signature"}
 
 
+def test_a_site_not_yet_given_the_public_key_is_not_logged(world):
+	world.site.answer = {"ok": False, "reason": "grant.no_public_key"}
+	world.bridge.on_plan(snapshot(pos_grant=SIGNED))
+	assert world.events == [*CONFIG, ("keep", SIGNED)]
+
+
 @pytest.mark.parametrize("answer", [None, "done", {"reason": "no ok in it"}])
 def test_an_answer_that_is_not_ok_is_logged_too(world, answer):
 	world.site.answer = answer
