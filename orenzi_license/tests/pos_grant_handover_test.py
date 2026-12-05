@@ -1,7 +1,9 @@
 """The POS bridge hands the control plane's till grant to the POS app. Pure: Frappe and the POS app are stood in
 for, so it runs without a bench:
 
-	python -m pytest orenzi_license/tests/test_pos_grant_handover.py -q
+	python -m pytest orenzi_license/tests/pos_grant_handover_test.py -q
+
+Named *_test.py, not test_*.py, so `bench run-tests` (which imports every test_*.py) never loads pytest.
 
 The bench-level tests are in test_pos_bridge.py.
 """
