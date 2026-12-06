@@ -12,7 +12,9 @@ club sites unchanged. It keeps the POS repository free of control-plane code:
   signed for this shop's tills, and it is handed to the POS app's `orenzi_pos.entitlement.site.keep_grant` (an
   older POS app without it is skipped);
 - a new shop: its company, books, tax classes and POS settings made by the POS app's own provisioning, from the
-  customer's details on the control plane.
+  customer's details on the control plane. It makes no tax class (owner, 2026-12-06: "koi default nahi"): the owner
+  picks the shop's rates in the POS app's setup wizard, and nothing can be sold until then. So the bridge also
+  switches the POS app's back office on (`orenzi_pos_backoffice`), where that wizard is.
 """
 
 import json
@@ -27,19 +29,13 @@ GOLD = (*SILVER, "erp_hr", "online_ordering", "e_invoicing", "multi_store")
 # keep_grant's answer for a site not yet given the public key: expected, not an error, so not logged on every push
 QUIET_REASONS = frozenset({"grant.no_public_key"})
 NO_CAP = 999  # what "no terminal cap" becomes for the POS app, which wants a whole number
+# the POS app's site_config switch for its back office, where the owner's setup wizard is (ADR 0048, section 1)
+BACKOFFICE_SWITCH = "orenzi_pos_backoffice"
 # ERPNext and POS records a suspended shop may not change; Core, Desk and e-mail stay usable so people can sign in
 READ_ONLY_MODULES = (
 	"Orenzi POS", "Accounts", "Selling", "Buying", "Stock", "Setup", "CRM", "Assets", "Manufacturing",
 	"Projects", "Support", "Quality Management", "Maintenance", "Subcontracting", "Regional", "Utilities",
 )  # fmt: skip
-# Default tax classes for a new shop (owner's decision, 2026-11-26); the shop's accountant can change them.
-DEFAULT_TAX_CLASSES = [
-	{"name": "GST 0%", "gst_rate": 0},
-	{"name": "GST 5%", "gst_rate": 5},
-	{"name": "GST 12%", "gst_rate": 12},
-	{"name": "GST 18%", "gst_rate": 18},
-	{"name": "GST 28%", "gst_rate": 28},
-]
 
 
 def installed() -> bool:
@@ -140,7 +136,10 @@ def initialize(customer: dict) -> dict:
 			"state_code": customer.get("state_code") or "",
 			"gstin": gstin,
 		},
-		"tax_classes": DEFAULT_TAX_CLASSES,
+		# No rate is ever defaulted: the owner picks them in the POS setup wizard (ADR 0045 conflict 7, ADR 0048
+		# section 3). Needs an orenzi_pos whose parse_shop_spec knows `tax_classes_later`.
+		"tax_classes": [],
+		"tax_classes_later": True,
 	}
 	try:
 		shop = parse_shop_spec(spec)
@@ -148,6 +147,10 @@ def initialize(customer: dict) -> dict:
 		frappe.throw(f"The shop's details are not complete: {', '.join(invalid.reasons)}")
 	apply(shop, setup_email=f"setup@{shop.site}")
 	_owner(shop)  # the owner's sign-in; the control plane e-mails the password link
+	from frappe.installer import update_site_config
+
+	# the owner picks the shop's tax rates in the back office's wizard; without it nothing can be sold
+	update_site_config(BACKOFFICE_SWITCH, 1)
 	frappe.db.set_single_value("System Settings", "setup_complete", 1)
 	frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1")
 	frappe.db.commit()

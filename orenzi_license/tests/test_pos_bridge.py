@@ -121,6 +121,36 @@ class TestPosBridge(IntegrationTestCase):
 		self.assertEqual(pos._abbr("A"), "SHOP")
 		self.assertEqual(pos._abbr("Kirana"), "KIR")  # one word: its first letters, not one letter
 
+	def test_a_new_shop_gets_no_tax_class_and_the_owner_picks_the_rates(self):
+		# The POS app is stood in for: what the bridge hands its provisioning is what is checked.
+		from types import ModuleType, SimpleNamespace
+
+		specs = []
+		shop = SimpleNamespace(site="shop.pos", owner_email="owner@example.test")
+		shop_spec = ModuleType("orenzi_pos.ops.shop_spec")
+		shop_spec.ShopSpecInvalid = type("ShopSpecInvalid", (Exception,), {})
+		shop_spec.parse_shop_spec = lambda spec: specs.append(spec) or shop
+		provision = ModuleType("orenzi_pos.ops.provision")
+		provision.apply = lambda shop, setup_email: None
+		provision._owner = lambda shop: None
+		stand_ins = {"orenzi_pos.ops.shop_spec": shop_spec, "orenzi_pos.ops.provision": provision}
+		customer = {"name": "Sharma General Store", "contact_email": "owner@example.test", "state_code": "27"}
+		with (
+			patch.dict("sys.modules", stand_ins),
+			patch("frappe.set_user"),
+			patch("frappe.db.get_single_value", return_value=None),
+			patch("frappe.db.set_single_value"),
+			patch("frappe.db.sql"),
+			patch("frappe.db.commit"),
+			patch("frappe.installer.update_site_config") as write,
+		):
+			self.assertTrue(pos.initialize(customer)["created"])
+		# the wizard where the owner picks the rates is in the back office, so it is switched on
+		self.assertEqual([c.args for c in write.call_args_list], [("orenzi_pos_backoffice", 1)])
+		self.assertEqual(specs[0]["tax_classes"], [])
+		self.assertIs(specs[0]["tax_classes_later"], True)
+		self.assertFalse(hasattr(pos, "DEFAULT_TAX_CLASSES"))
+
 	def test_configure_puts_a_site_key_in_the_config_from_the_environment_only(self):
 		env = {"ORENZI_PLAN_SECRET": "s-not-real", "ORENZI_SITE_KEY": "k-not-real"}
 		with patch.dict("os.environ", env), patch("frappe.installer.update_site_config") as write:
