@@ -160,3 +160,48 @@ class TestPosBridge(IntegrationTestCase):
 			with patch.dict("os.environ", env), patch("frappe.installer.update_site_config"):
 				with self.assertRaises(frappe.ValidationError):
 					setup.configure("shop.pos", "", bad)
+
+	def initialize_with_stand_ins(self, customer):
+		"""initialize with the POS app's provisioning stood in: the specs it was given, and the shops it made (also
+		kept on self.specs and self.made when initialize stops)."""
+		from types import ModuleType, SimpleNamespace
+
+		specs, made = self.specs, self.made = [], []
+		shop = SimpleNamespace(site="shop.pos", owner_email="owner@example.test")
+		shop_spec = ModuleType("orenzi_pos.ops.shop_spec")
+		shop_spec.ShopSpecInvalid = type("ShopSpecInvalid", (Exception,), {})
+		shop_spec.parse_shop_spec = lambda spec: specs.append(spec) or shop
+		provision = ModuleType("orenzi_pos.ops.provision")
+		provision.apply = lambda shop, setup_email: made.append(shop)
+		provision._owner = lambda shop: None
+		stand_ins = {"orenzi_pos.ops.shop_spec": shop_spec, "orenzi_pos.ops.provision": provision}
+		with (
+			patch.dict("sys.modules", stand_ins),
+			patch("frappe.set_user"),
+			patch("frappe.db.get_single_value", return_value=None),
+			patch("frappe.db.set_single_value"),
+			patch("frappe.db.sql"),
+			patch("frappe.db.commit"),
+			patch("frappe.installer.update_site_config"),
+		):
+			pos.initialize(customer)
+		return specs, made
+
+	def test_the_shop_gets_the_gst_status_its_customer_chose_and_nothing_is_guessed(self):
+		gstin = "27AAPFU0939F1ZV"  # the GSTN's own published example
+		customer = {"name": "Sharma General Store", "contact_email": "owner@example.test", "state_code": "27"}
+		for category, status in pos.GST_STATUSES.items():
+			specs, made = self.initialize_with_stand_ins(
+				{**customer, "gstin": gstin, "gst_category": category}
+			)
+			self.assertEqual((specs[0]["shop"]["gst_status"], len(made)), (status, 1))
+		self.assertEqual(
+			pos.GST_STATUSES, {"Registered Regular": "regular", "Registered Composition": "composition"}
+		)
+		specs, _made = self.initialize_with_stand_ins({**customer, "gst_category": "Unregistered"})
+		self.assertEqual(specs[0]["shop"]["gst_status"], "unregistered")
+		# a GSTIN without Regular or Composition stops before anything is made
+		for category in (None, "", "Unregistered", "SEZ", "UIN Holders"):
+			with self.assertRaises(frappe.ValidationError, msg=category):
+				self.initialize_with_stand_ins({**customer, "gstin": gstin, "gst_category": category})
+			self.assertEqual((self.specs, self.made), ([], []))

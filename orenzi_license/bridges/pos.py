@@ -109,6 +109,25 @@ def _abbr(name: str) -> str:
 	return abbr if len(abbr) >= 2 else "SHOP"
 
 
+# the control plane's GST category (orenzi_saas, Orenzi Tenant.gst_category) as the POS app's GST status
+# (orenzi_pos catalog/records.py, GST_STATUSES); SEZ and UIN Holders have none (owner, 2026-12-06: never guessed)
+GST_STATUSES = {"Registered Regular": "regular", "Registered Composition": "composition"}
+
+
+def gst_status(gstin: str, category: str | None) -> str:
+	"""The POS app's GST status for the customer: unregistered without a GSTIN, otherwise what the customer chose
+	at signup. Stops when it is not Regular or Composition, so no shop is set up on a guess."""
+	if not gstin:
+		return "unregistered"
+	status = GST_STATUSES.get(category or "")
+	if not status:
+		frappe.throw(
+			f"The shop has a GSTIN but its GST category is {category or 'not given'}: the POS needs Registered"
+			" Regular or Registered Composition. Set it on the customer, then set the shop up again."
+		)
+	return status
+
+
 def initialize(customer: dict) -> dict:
 	"""For `execute` from the control plane: set up a new shop from the customer's details. Safe to run again: a
 	site that already has its POS settings is left as it is."""
@@ -120,6 +139,7 @@ def initialize(customer: dict) -> dict:
 		return {"site": frappe.local.site, "created": False}
 	name = customer.get("name") or "Shop"
 	gstin = (customer.get("gstin") or "").upper()
+	status = gst_status(gstin, customer.get("gst_category"))  # before anything is made
 	address = ", ".join(
 		x for x in (customer.get("address_line1"), customer.get("city"), customer.get("pincode")) if x
 	)
@@ -132,7 +152,7 @@ def initialize(customer: dict) -> dict:
 			"name": name,
 			"address": address or customer.get("state") or name,
 			"phone": customer.get("contact_mobile") or "",
-			"gst_status": "registered" if gstin else "unregistered",
+			"gst_status": status,
 			"state_code": customer.get("state_code") or "",
 			"gstin": gstin,
 		},
