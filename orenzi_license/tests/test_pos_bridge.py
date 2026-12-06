@@ -1,6 +1,8 @@
 """The POS bridge. The dev club site has no orenzi_pos, so the POS app is stood in for where it is needed."""
 
-from unittest.mock import patch
+import sys
+import types
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -11,6 +13,21 @@ from orenzi_license.bridges import pos
 
 def features(*keys):
 	return {f"pos.{k}": {"enabled": True} for k in keys}
+
+
+SIGNED = {"grant": '{"v":2,"tenant":"shop-pos.orenzi.test"}', "signature": "c2lnbmF0dXJlLWZvci10ZXN0cw=="}
+
+
+def pos_app(keep_grant=None):
+	"""Stand-in modules for orenzi_pos.entitlement.site, with or without keep_grant."""
+	site = types.ModuleType("orenzi_pos.entitlement.site")
+	if keep_grant is not None:
+		site.keep_grant = keep_grant
+	entitlement = types.ModuleType("orenzi_pos.entitlement")
+	entitlement.__path__, entitlement.site = [], site
+	app = types.ModuleType("orenzi_pos")
+	app.__path__, app.entitlement = [], entitlement
+	return {"orenzi_pos": app, "orenzi_pos.entitlement": entitlement, "orenzi_pos.entitlement.site": site}
 
 
 class TestPosBridge(IntegrationTestCase):
@@ -47,6 +64,49 @@ class TestPosBridge(IntegrationTestCase):
 				("orenzi_pos_max_terminals", 3),
 			],
 		)
+
+	def test_the_till_grant_is_handed_to_the_pos_app_after_the_plan_is_written(self):
+		order = MagicMock()
+		order.keep.return_value = {"ok": True}
+		with (
+			patch.object(pos, "installed", return_value=True),
+			patch("frappe.installer.update_site_config", order.write),
+			patch.dict(sys.modules, pos_app(order.keep)),
+			patch("frappe.log_error") as log,
+		):
+			pos.on_plan({"features": features(*pos.SILVER), "limits": {"terminals": 2}, "pos_grant": SIGNED})
+		self.assertEqual(
+			[c[0] for c in order.mock_calls], ["write", "write", "keep"]
+		)  # the config first, as before
+		order.keep.assert_called_once_with(SIGNED)
+		log.assert_not_called()
+
+	def test_a_grant_the_pos_app_refuses_or_fails_on_is_logged_and_never_raised(self):
+		for keep in (
+			MagicMock(return_value={"ok": False, "reason": "grant.bad_signature"}),
+			MagicMock(side_effect=ValueError("boom")),
+		):
+			with (
+				patch.object(pos, "installed", return_value=True),
+				patch("frappe.installer.update_site_config") as write,
+				patch.dict(sys.modules, pos_app(keep)),
+				patch("frappe.log_error") as log,
+			):
+				pos.on_plan({"features": {}, "limits": {}, "pos_grant": SIGNED})
+			self.assertEqual(write.call_count, 2)
+			log.assert_called_once()
+
+	def test_a_pos_app_without_keep_grant_is_skipped_silently(self):
+		for modules in (pos_app(), {"orenzi_pos": None}):  # without keep_grant; without the POS app at all
+			with (
+				patch.object(pos, "installed", return_value=True),
+				patch("frappe.installer.update_site_config") as write,
+				patch.dict(sys.modules, modules),
+				patch("frappe.log_error") as log,
+			):
+				pos.on_plan({"features": {}, "limits": {}, "pos_grant": SIGNED})
+			self.assertEqual(write.call_count, 2)
+			log.assert_not_called()
 
 	def test_a_suspended_shop_cannot_sell_or_change_its_books(self):
 		with patch.object(pos, "installed", return_value=True):

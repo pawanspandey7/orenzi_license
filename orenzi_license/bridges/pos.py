@@ -8,17 +8,24 @@ club sites unchanged. It keeps the POS repository free of control-plane code:
   (owner, 2026-11-26: "billing band, baaki sab read-only"); terminals keep their own copy until it is paid;
 - the plan: the POS app reads its tier and terminal cap from site_config (`orenzi_pos_plan`,
   `orenzi_pos_max_terminals`), so each signed snapshot is turned into those two values;
+- the till grant: when the control plane holds the vendor key, the snapshot also carries `pos_grant`, the grant it
+  signed for this shop's tills, and it is handed to the POS app's `orenzi_pos.entitlement.site.keep_grant` (an
+  older POS app without it is skipped);
 - a new shop: its company, books, tax classes and POS settings made by the POS app's own provisioning, from the
   customer's details on the control plane.
 """
 
+import json
 import re
 
 import frappe
 
-# the POS app's tiers (orenzi_pos.entitlement.grant.PLAN_FEATURES), as control-plane feature keys "pos.<feature>"
+# the POS app's tiers (orenzi_pos.entitlement.grant.PLAN_FEATURES), as control-plane feature keys "pos.<feature>";
+# orenzi_saas.pos_grant has the same tiers for the grant it signs (its tests compare them): change both together
 SILVER = ("batch_expiry", "loyalty", "messaging", "dynamic_upi_qr", "tally_import", "erp_accounting")
 GOLD = (*SILVER, "erp_hr", "online_ordering", "e_invoicing", "multi_store")
+# keep_grant's answer for a site not yet given the public key: expected, not an error, so not logged on every push
+QUIET_REASONS = frozenset({"grant.no_public_key"})
 NO_CAP = 999  # what "no terminal cap" becomes for the POS app, which wants a whole number
 # ERPNext and POS records a suspended shop may not change; Core, Desk and e-mail stay usable so people can sign in
 READ_ONLY_MODULES = (
@@ -69,6 +76,33 @@ def on_plan(data: dict) -> None:
 	cap = int((data.get("limits") or {}).get("terminals") or 0) or NO_CAP
 	update_site_config("orenzi_pos_plan", tier(data.get("features")))
 	update_site_config("orenzi_pos_max_terminals", cap)
+	hand_over_grant(data.get("pos_grant"))
+
+
+def hand_over_grant(signed) -> None:
+	"""Hand the till grant the control plane signed to the POS app, which checks it with the public key and keeps
+	it. Never raises: a grant the POS app refuses or fails on is logged, and the plan stays stored."""
+	if not signed:
+		return
+	try:
+		from orenzi_pos.entitlement import site
+	except ImportError:
+		return  # a POS app from before the control plane signed grants
+	except Exception:
+		frappe.log_error(title="Orenzi POS grant not kept")
+		return
+	keep = getattr(site, "keep_grant", None)
+	if not callable(keep):
+		return  # likewise
+	try:
+		result = keep(signed)
+	except Exception:
+		frappe.log_error(title="Orenzi POS grant not kept")
+		return
+	if isinstance(result, dict) and result.get("reason") in QUIET_REASONS:
+		return  # the site was not given the public key yet: it stays on its configuration, as before
+	if not (isinstance(result, dict) and result.get("ok")):
+		frappe.log_error(title="Orenzi POS grant not kept", message=json.dumps(result, default=str)[:1000])
 
 
 def _abbr(name: str) -> str:
