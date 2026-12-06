@@ -82,8 +82,11 @@ class TestPosBridge(IntegrationTestCase):
 			patch("frappe.db.set_single_value"),
 			patch("frappe.db.sql"),
 			patch("frappe.db.commit"),
+			patch("frappe.installer.update_site_config") as write,
 		):
 			self.assertTrue(pos.initialize(customer)["created"])
+		# the wizard where the owner picks the rates is in the back office, so it is switched on
+		self.assertEqual([c.args for c in write.call_args_list], [("orenzi_pos_backoffice", 1)])
 		self.assertEqual(specs[0]["tax_classes"], [])
 		self.assertIs(specs[0]["tax_classes_later"], True)
 		self.assertFalse(hasattr(pos, "DEFAULT_TAX_CLASSES"))

@@ -10,7 +10,8 @@ club sites unchanged. It keeps the POS repository free of control-plane code:
   `orenzi_pos_max_terminals`), so each signed snapshot is turned into those two values;
 - a new shop: its company, books, tax classes and POS settings made by the POS app's own provisioning, from the
   customer's details on the control plane. It makes no tax class (owner, 2026-12-06: "koi default nahi"): the owner
-  picks the shop's rates in the POS app's setup wizard, and nothing can be sold until then.
+  picks the shop's rates in the POS app's setup wizard, and nothing can be sold until then. So the bridge also
+  switches the POS app's back office on (`orenzi_pos_backoffice`), where that wizard is.
 """
 
 import re
@@ -21,6 +22,8 @@ import frappe
 SILVER = ("batch_expiry", "loyalty", "messaging", "dynamic_upi_qr", "tally_import", "erp_accounting")
 GOLD = (*SILVER, "erp_hr", "online_ordering", "e_invoicing", "multi_store")
 NO_CAP = 999  # what "no terminal cap" becomes for the POS app, which wants a whole number
+# the POS app's site_config switch for its back office, where the owner's setup wizard is (ADR 0048, section 1)
+BACKOFFICE_SWITCH = "orenzi_pos_backoffice"
 # ERPNext and POS records a suspended shop may not change; Core, Desk and e-mail stay usable so people can sign in
 READ_ONLY_MODULES = (
 	"Orenzi POS", "Accounts", "Selling", "Buying", "Stock", "Setup", "CRM", "Assets", "Manufacturing",
@@ -110,6 +113,10 @@ def initialize(customer: dict) -> dict:
 		frappe.throw(f"The shop's details are not complete: {', '.join(invalid.reasons)}")
 	apply(shop, setup_email=f"setup@{shop.site}")
 	_owner(shop)  # the owner's sign-in; the control plane e-mails the password link
+	from frappe.installer import update_site_config
+
+	# the owner picks the shop's tax rates in the back office's wizard; without it nothing can be sold
+	update_site_config(BACKOFFICE_SWITCH, 1)
 	frappe.db.set_single_value("System Settings", "setup_complete", 1)
 	frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1")
 	frappe.db.commit()
