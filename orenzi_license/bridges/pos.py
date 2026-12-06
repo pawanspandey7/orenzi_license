@@ -9,7 +9,8 @@ club sites unchanged. It keeps the POS repository free of control-plane code:
 - the plan: the POS app reads its tier and terminal cap from site_config (`orenzi_pos_plan`,
   `orenzi_pos_max_terminals`), so each signed snapshot is turned into those two values;
 - a new shop: its company, books, tax classes and POS settings made by the POS app's own provisioning, from the
-  customer's details on the control plane.
+  customer's details on the control plane. It makes no tax class (owner, 2026-12-06: "koi default nahi"): the owner
+  picks the shop's rates in the POS app's setup wizard, and nothing can be sold until then.
 """
 
 import re
@@ -25,14 +26,6 @@ READ_ONLY_MODULES = (
 	"Orenzi POS", "Accounts", "Selling", "Buying", "Stock", "Setup", "CRM", "Assets", "Manufacturing",
 	"Projects", "Support", "Quality Management", "Maintenance", "Subcontracting", "Regional", "Utilities",
 )  # fmt: skip
-# Default tax classes for a new shop (owner's decision, 2026-11-26); the shop's accountant can change them.
-DEFAULT_TAX_CLASSES = [
-	{"name": "GST 0%", "gst_rate": 0},
-	{"name": "GST 5%", "gst_rate": 5},
-	{"name": "GST 12%", "gst_rate": 12},
-	{"name": "GST 18%", "gst_rate": 18},
-	{"name": "GST 28%", "gst_rate": 28},
-]
 
 
 def installed() -> bool:
@@ -106,7 +99,10 @@ def initialize(customer: dict) -> dict:
 			"state_code": customer.get("state_code") or "",
 			"gstin": gstin,
 		},
-		"tax_classes": DEFAULT_TAX_CLASSES,
+		# No rate is ever defaulted: the owner picks them in the POS setup wizard (ADR 0045 conflict 7, ADR 0048
+		# section 3). Needs an orenzi_pos whose parse_shop_spec knows `tax_classes_later`.
+		"tax_classes": [],
+		"tax_classes_later": True,
 	}
 	try:
 		shop = parse_shop_spec(spec)
