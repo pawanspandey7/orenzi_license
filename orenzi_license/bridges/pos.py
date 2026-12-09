@@ -3,7 +3,9 @@
 Every function here does nothing unless `orenzi_pos` is installed on the site, so the same orenzi_license serves
 club sites unchanged. It keeps the POS repository free of control-plane code:
 
-- usage: the number of active terminals (what a POS bill charges for, Rs 999 a month each, owner 2026-11-26);
+- usage: the number of active terminals (what a POS bill charges for, Rs 999 a month each, owner 2026-11-26),
+  and of those the retail ones: a restaurant's tills are in its restaurant plan, so only retail tills are charged
+  per terminal (owner, 2026-12-09); `terminals` stays every till, for a control plane that does not know the split;
 - read-only: a Suspended or Cancelled POS site refuses every change to its business records, sales included
   (owner, 2026-11-26: "billing band, baaki sab read-only"); terminals keep their own copy until it is paid;
 - the plan: the POS app reads its tier and terminal cap from site_config (`orenzi_pos_plan`,
@@ -54,7 +56,31 @@ def installed() -> bool:
 def usage() -> dict:
 	if not installed():
 		return {}
-	return {"terminals": frappe.db.count("POS Terminal", {"status": "Active"})}
+	counts = {"terminals": frappe.db.count("POS Terminal", {"status": "Active"})}
+	retail = retail_terminals()
+	if retail is not None:
+		counts["retail_terminals"] = retail
+	return counts
+
+
+def retail_terminals() -> int | None:
+	"""Active retail tills: the POS app's own count where it has one (Orenzi POS ADR 0051 section 12; a till from
+	before tills named their segment is retail's), else counted here. None when it cannot be counted, so the control
+	plane works it out as it does for a site that does not report it, rather than being sent a wrong number."""
+	try:
+		from orenzi_pos.core.pairing.site import active_terminals
+	except ImportError:
+		active_terminals = None  # a POS app from before restaurant tills
+	try:
+		if callable(active_terminals):
+			return int(active_terminals("retail"))
+		if not frappe.get_meta("POS Terminal").has_field("segment"):
+			return frappe.db.count("POS Terminal", {"status": "Active"})  # every till is retail
+		segments = frappe.get_all("POS Terminal", filters={"status": "Active"}, pluck="segment")
+		return sum(1 for segment in segments if (segment or "retail") == "retail")
+	except Exception:
+		frappe.log_error(title="Orenzi POS retail tills not counted")
+		return None
 
 
 def read_only_modules() -> tuple:

@@ -42,6 +42,59 @@ class TestPosBridge(IntegrationTestCase):
 			pos.on_plan({"features": features(*pos.GOLD), "limits": {"terminals": 3}})
 		write.assert_not_called()
 
+	def test_usage_reports_every_till_and_the_retail_ones_the_pos_app_counts(self):
+		site = types.ModuleType("orenzi_pos.core.pairing.site")
+		site.active_terminals = MagicMock(return_value=2)
+		modules = {
+			"orenzi_pos": types.ModuleType("orenzi_pos"),
+			"orenzi_pos.core": types.ModuleType("orenzi_pos.core"),
+			"orenzi_pos.core.pairing": types.ModuleType("orenzi_pos.core.pairing"),
+			"orenzi_pos.core.pairing.site": site,
+		}
+		for name in ("orenzi_pos", "orenzi_pos.core", "orenzi_pos.core.pairing"):
+			modules[name].__path__ = []
+		modules["orenzi_pos"].core = modules["orenzi_pos.core"]
+		modules["orenzi_pos.core"].pairing = modules["orenzi_pos.core.pairing"]
+		modules["orenzi_pos.core.pairing"].site = site
+		with (
+			patch.dict(sys.modules, modules),
+			patch.object(pos, "installed", return_value=True),
+			patch("frappe.db.count", return_value=3),
+		):
+			self.assertEqual(pos.usage(), {"terminals": 3, "retail_terminals": 2})
+		site.active_terminals.assert_called_once_with("retail")
+
+	def test_without_the_pos_apps_count_tills_with_no_segment_are_retail(self):
+		meta = MagicMock()
+		meta.has_field.return_value = True
+		with (
+			patch.dict(sys.modules, {"orenzi_pos": None}),
+			patch.object(pos, "installed", return_value=True),
+			patch("frappe.db.count", return_value=4),
+			patch("frappe.get_meta", return_value=meta),
+			patch("frappe.get_all", return_value=["retail", None, "", "restaurant"]),
+		):
+			self.assertEqual(pos.usage(), {"terminals": 4, "retail_terminals": 3})
+		meta.has_field.return_value = False
+		with (
+			patch.dict(sys.modules, {"orenzi_pos": None}),
+			patch.object(pos, "installed", return_value=True),
+			patch("frappe.db.count", return_value=4),
+			patch("frappe.get_meta", return_value=meta),
+		):
+			self.assertEqual(pos.usage(), {"terminals": 4, "retail_terminals": 4})
+
+	def test_a_retail_count_that_fails_is_left_out_and_logged(self):
+		with (
+			patch.dict(sys.modules, {"orenzi_pos": None}),
+			patch.object(pos, "installed", return_value=True),
+			patch("frappe.db.count", return_value=2),
+			patch("frappe.get_meta", side_effect=RuntimeError("no table")),
+			patch("frappe.log_error") as log,
+		):
+			self.assertEqual(pos.usage(), {"terminals": 2})
+		log.assert_called_once()
+
 	def test_the_tier_follows_the_features_the_plan_switches_on(self):
 		self.assertEqual(pos.tier(features(*pos.GOLD)), "gold")
 		self.assertEqual(pos.tier(features(*pos.SILVER)), "silver")
