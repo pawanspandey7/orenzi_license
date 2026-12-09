@@ -8,14 +8,30 @@ Named *_test.py, not test_*.py, so `bench run-tests` (which imports every test_*
 The bench-level tests are in test_pos_bridge.py.
 """
 
+import base64
 import hashlib
 import hmac
 import importlib
 import json
+import os
 import sys
 import types
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+
+# Orenzi POS's golden grants: a byte-for-byte copy of crates/pos-sync/tests/vectors/grants.json at Orenzi POS
+# 7328f479 (also copied in orenzi_saas/tests/vectors/grants.json), signed with the throwaway test seed (bytes 0 to
+# 31), which signs nothing real.
+VECTORS = Path(__file__).resolve().parent / "vectors" / "grants.json"
+VECTORS_SHA256 = "1702da445424fb7da249185ce98526c184e92043f79f0dcf195636271acee21d"
+TWO_SEGMENTS = "version 2, retail on Gold with a third till bought, and a restaurant on Basic"
+TEST_SEED = base64.b64encode(bytes(range(32))).decode("ascii")
+# An Orenzi POS checkout, for the tests that load its own code; without one they are skipped
+POS_DIR = os.environ.get("ORENZI_POS_DIR")
+# Retail Silver before 2026-12-09, when the product owner moved e_invoicing into it (Orenzi POS ADR 0050 section 5)
+OLD_SILVER = ("batch_expiry", "loyalty", "messaging", "dynamic_upi_qr", "tally_import", "erp_accounting")
 
 SIGNED = {"grant": '{"v":2,"tenant":"shop-pos.orenzi.test"}', "signature": "c2lnbmF0dXJlLWZvci10ZXN0cw=="}
 SECRET = "plan-secret-for-tests-only"
@@ -203,3 +219,95 @@ def test_store_plan_stores_the_plan_and_runs_later_hooks_even_when_keeping_fails
 	assert plan.store_plan(text, signature) == {"ok": True, "seq": 5}
 	assert [e[0] for e in world.events] == ["config", "config", "keep", "log"]
 	assert later and later[0]["pos_grant"] == SIGNED
+
+
+# ---- the segments a grant names, and retail Silver with e_invoicing (Orenzi POS ADR 0051, ADR 0050) -------
+def vector(name: str) -> dict:
+	return next(v for v in json.loads(VECTORS.read_text(encoding="utf-8"))["grants"] if v["name"] == name)
+
+
+def on(*names):
+	return {f"pos.{name}": {"enabled": True} for name in names}
+
+
+def test_the_golden_grants_are_orenzi_pos_own():
+	assert hashlib.sha256(VECTORS.read_bytes()).hexdigest() == VECTORS_SHA256
+
+
+def test_a_grant_for_retail_and_a_restaurant_is_handed_over_exactly_as_it_came(world):
+	golden = vector(TWO_SEGMENTS)
+	signed = {"grant": golden["grant"], "signature": golden["signature"]}
+	world.bridge.on_plan(
+		{"features": on(*world.bridge.GOLD), "limits": {"terminals": 3}, "pos_grant": signed}
+	)
+	assert world.events == [
+		("config", "orenzi_pos_plan", "gold"),  # the site's plan and cap are still the snapshot's, retail's
+		("config", "orenzi_pos_max_terminals", 3),
+		("keep", signed),
+	]
+	(kind, handed), *_ = world.events[2:]
+	assert handed["grant"] == golden["grant"] and handed["signature"] == golden["signature"]
+	assert [p["segment"] for p in json.loads(handed["grant"])["segments"]] == ["retail", "restaurant"]
+
+
+def test_retail_silver_has_e_invoicing_and_gold_keeps_its_order(world):
+	bridge = world.bridge
+	# Orenzi POS's backend/orenzi_pos/orenzi_pos/core/entitlement/grant.py, PLAN_FEATURES["retail"], at 7328f479
+	assert bridge.SILVER == (*OLD_SILVER, "e_invoicing")
+	assert bridge.GOLD == (*OLD_SILVER, "erp_hr", "online_ordering", "e_invoicing", "multi_store")
+	assert bridge.tier(on(*bridge.SILVER)) == "silver"
+	assert bridge.tier(on(*OLD_SILVER)) == "basic"  # Silver without e_invoicing is no longer Silver
+	assert bridge.tier(on(*bridge.GOLD)) == "gold"
+
+
+def test_a_restaurant_only_shop_is_basic_retail_with_its_restaurants_tills(world):
+	# The snapshot of a shop that runs only a restaurant is its restaurant plan's: none of a restaurant's plans has
+	# batch_expiry or tally_import, so the site's retail plan is Basic, and its one till cap is the restaurant's.
+	restaurant_gold = (
+		"captain_devices", "kitchen_display", "messaging", "dynamic_upi_qr", "loyalty", "erp_accounting",
+		"reservations", "qr_ordering", "recipes", "online_ordering", "aggregator_channels", "floor_plan", "coursing",
+		"erp_hr", "e_invoicing", "multi_store",
+	)  # fmt: skip
+	world.bridge.on_plan({"features": on(*restaurant_gold), "limits": {"terminals": 3, "captain_devices": 5}})
+	assert world.events == [("config", "orenzi_pos_plan", "basic"), ("config", "orenzi_pos_max_terminals", 3)]
+
+
+@pytest.fixture
+def pos_code():
+	"""Orenzi POS's own grant and kept_grant modules, from the checkout in ORENZI_POS_DIR."""
+	if not POS_DIR:
+		pytest.skip("no Orenzi POS checkout named in ORENZI_POS_DIR")
+	backend = str(Path(POS_DIR) / "backend" / "orenzi_pos")
+	before = set(sys.modules)
+	sys.path.insert(0, backend)
+	try:
+		yield types.SimpleNamespace(
+			grant=importlib.import_module("orenzi_pos.core.entitlement.grant"),
+			kept=importlib.import_module("orenzi_pos.core.entitlement.kept_grant"),
+			signed=importlib.import_module("orenzi_pos.core.entitlement.signed_grant"),
+		)
+	finally:
+		sys.path.remove(backend)
+		for name in set(sys.modules) - before:
+			sys.modules.pop(name, None)
+
+
+def test_the_tiers_are_orenzi_pos_retail_plans(
+	pos_code, world
+):  # the real POS code first: world stands it in
+	grant = pos_code.grant
+	assert world.bridge.SILVER == tuple(grant.PLAN_FEATURES["retail"]["silver"])
+	assert world.bridge.GOLD == tuple(grant.PLAN_FEATURES["retail"]["gold"])
+
+
+def test_what_the_bridge_hands_over_is_what_the_shops_site_keeps(pos_code, world):
+	kept, signed = pos_code.kept, pos_code.signed
+	golden = vector(TWO_SEGMENTS)
+	pair = {"grant": golden["grant"], "signature": golden["signature"]}
+	world.bridge.on_plan({"features": {}, "limits": {}, "pos_grant": pair})
+	handed = world.events[-1][1]
+	conf = {kept.CONF_PUBLIC_KEY: signed.public_key_text(signed.load_private_key(TEST_SEED))}
+	now = datetime(2026, 11, 20, 0, 0, 0, tzinfo=UTC)
+	offer = kept.offer(conf, None, handed, golden["tenant"], now)
+	assert (offer.ok, offer.reason) == (True, None)
+	assert kept.entitlement(conf, offer.keep, golden["tenant"], now).plan == "gold"
