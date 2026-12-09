@@ -10,7 +10,11 @@ club sites unchanged. It keeps the POS repository free of control-plane code:
   `orenzi_pos_max_terminals`), so each signed snapshot is turned into those two values;
 - the till grant: when the control plane holds the vendor key, the snapshot also carries `pos_grant`, the grant it
   signed for this shop's tills, and it is handed to the POS app's `orenzi_pos.entitlement.site.keep_grant` (an
-  older POS app without it is skipped);
+  older POS app without it is skipped) exactly as it came. It names each segment the shop runs (retail, a
+  restaurant or both, Orenzi POS ADR 0051 section 12), each with its plan; the bridge reads none of it. The site's
+  plan and till cap above stay the snapshot's own: its retail plan's when the shop runs retail, and for a shop that
+  is only a restaurant, its restaurant plan's (Basic as retail, since no restaurant plan has retail's Silver
+  features, with the restaurant's tills);
 - a new shop: its company, books, tax classes and POS settings made by the POS app's own provisioning, from the
   customer's details on the control plane. It makes no tax class (owner, 2026-12-06: "koi default nahi"): the owner
   picks the shop's rates in the POS app's setup wizard, and nothing can be sold until then. So the bridge also
@@ -22,10 +26,15 @@ import re
 
 import frappe
 
-# the POS app's tiers (orenzi_pos.entitlement.grant.PLAN_FEATURES), as control-plane feature keys "pos.<feature>";
-# orenzi_saas.pos_grant has the same tiers for the grant it signs (its tests compare them): change both together
-SILVER = ("batch_expiry", "loyalty", "messaging", "dynamic_upi_qr", "tally_import", "erp_accounting")
-GOLD = (*SILVER, "erp_hr", "online_ordering", "e_invoicing", "multi_store")
+# the POS app's retail tiers (orenzi_pos.core.entitlement.grant.PLAN_FEATURES["retail"]), as control-plane feature
+# keys "pos.<feature>"; orenzi_saas.pos_grant has the same tiers for the grant it signs (its tests compare them):
+# change both together. Gold keeps its order; Silver is Gold without the top three, so it has e_invoicing (moved from
+# Gold by the product owner on 2026-12-09, Orenzi POS ADR 0050 section 5).
+GOLD = (
+	"batch_expiry", "loyalty", "messaging", "dynamic_upi_qr", "tally_import", "erp_accounting", "erp_hr",
+	"online_ordering", "e_invoicing", "multi_store",
+)  # fmt: skip
+SILVER = tuple(name for name in GOLD if name not in ("erp_hr", "online_ordering", "multi_store"))
 # keep_grant's answer for a site not yet given the public key: expected, not an error, so not logged on every push
 QUIET_REASONS = frozenset({"grant.no_public_key"})
 NO_CAP = 999  # what "no terminal cap" becomes for the POS app, which wants a whole number

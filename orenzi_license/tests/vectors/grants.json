@@ -1,0 +1,33 @@
+{
+  "about": "Plan grants exactly as the Python code signs them with the throwaway test seed (bytes 0 to 31), which signs nothing real. Written by backend/orenzi_pos/tests/test_grant_vectors.py; read by that file's tests, by crates/pos-sync/src/grant.rs and by apps/terminal/src/backend/grantVectors.test.ts.",
+  "grants": [
+    {
+      "name": "version 1, as a site without a control plane signs it",
+      "version": 1,
+      "tenant": "shop-1",
+      "grant": "{\"expiresAt\":\"2026-12-15T10:30:00Z\",\"features\":[\"batch_expiry\",\"loyalty\",\"messaging\",\"dynamic_upi_qr\",\"tally_import\",\"erp_accounting\"],\"issuedAt\":\"2026-11-15T10:30:00Z\",\"maxTerminals\":2,\"plan\":\"silver\",\"tenant\":\"shop-1\"}",
+      "signature": "Pdr8bd8F2AAwrX7UcNkLDuz43Gp0dhMiKWe8HbwANMZNbeYCrhz0gh3cWqNqVIRkvq/sW6zii+FWt55gdrinAQ=="
+    },
+    {
+      "name": "version 2, retail on Silver",
+      "version": 2,
+      "tenant": "shop1.example.in",
+      "grant": "{\"expiresAt\":\"2026-12-15T10:30:00Z\",\"issuedAt\":\"2026-11-15T10:30:00Z\",\"segments\":[{\"features\":[\"batch_expiry\",\"loyalty\",\"messaging\",\"dynamic_upi_qr\",\"tally_import\",\"erp_accounting\"],\"limits\":{\"maxTerminals\":2},\"modules\":[\"billing\",\"returns\",\"customers\",\"shifts\",\"stock\",\"purchases\",\"labels\",\"reports\"],\"plan\":\"silver\",\"segment\":\"retail\"}],\"tenant\":\"shop1.example.in\",\"v\":2}",
+      "signature": "rEqT+Lk/fc8cMDgSKiEBxF/ZsLW7C4yFbEjWlb+U5bdYSr/af2TA90h6IXSZ5LHOr7RLJyjjFMqHDk4/wyH5DQ=="
+    },
+    {
+      "name": "version 2, retail on Gold with a third till bought, and a restaurant on Basic",
+      "version": 2,
+      "tenant": "shop1.example.in",
+      "grant": "{\"expiresAt\":\"2026-12-15T10:30:00Z\",\"issuedAt\":\"2026-11-15T10:30:00Z\",\"segments\":[{\"features\":[\"batch_expiry\",\"loyalty\",\"messaging\",\"dynamic_upi_qr\",\"tally_import\",\"erp_accounting\",\"erp_hr\",\"online_ordering\",\"e_invoicing\",\"multi_store\"],\"limits\":{\"maxTerminals\":3},\"modules\":[\"billing\",\"returns\",\"customers\",\"shifts\",\"stock\",\"purchases\",\"labels\",\"reports\"],\"plan\":\"gold\",\"segment\":\"retail\"},{\"features\":[],\"limits\":{\"maxTerminals\":1},\"modules\":[\"tables\",\"kot\"],\"plan\":\"basic\",\"segment\":\"restaurant\"}],\"tenant\":\"shop1.example.in\",\"v\":2}",
+      "signature": "QWpG/xcTm9BwgoDiwZXTf6itM4sSjRkP/rJV8nybyUuLlU0Vi3pwWDG7O/BfButywStqrRFRX3EY6qt+Pl6VAQ=="
+    },
+    {
+      "name": "version 2, a suspended shop: Basic, no paid features",
+      "version": 2,
+      "tenant": "shop1.example.in",
+      "grant": "{\"expiresAt\":\"2026-12-15T10:30:00Z\",\"issuedAt\":\"2026-11-15T10:30:00Z\",\"segments\":[{\"features\":[],\"limits\":{\"maxTerminals\":1},\"modules\":[\"billing\",\"returns\",\"customers\",\"shifts\",\"stock\",\"purchases\",\"labels\",\"reports\"],\"plan\":\"basic\",\"segment\":\"retail\"}],\"tenant\":\"shop1.example.in\",\"v\":2}",
+      "signature": "wrQsicKuBTBqUEBL4RV2K+5XGRSHuLj14/mwKgyYIvB9vMGje29vMw0NNPtXeK9U0TUZDuRL48uYDbhKVydwBw=="
+    }
+  ]
+}

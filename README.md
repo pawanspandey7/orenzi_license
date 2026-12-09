@@ -41,5 +41,16 @@ app's `orenzi_pos.entitlement.site.keep_grant`, which checks it with `orenzi_pos
 put in this site's config by the control plane's provisioning) and keeps it for the tills. A refusal or an error is
 written to the Error Log and never stops the plan from being stored; a POS app without `keep_grant` is skipped.
 
+The grant names each segment the shop runs (retail, a restaurant or both; Orenzi POS ADR 0051 section 12), each on
+its own plan. The bridge hands it over exactly as it came and reads none of it: `orenzi_pos_plan` and
+`orenzi_pos_max_terminals` stay the snapshot's own, which is the shop's retail plan when it runs retail. Retail
+Silver includes `e_invoicing` since 2026-12-09 (Orenzi POS ADR 0050 section 5), so the bridge's `SILVER` has it, as
+the control plane's does.
+
+The bridge's pure tests need no bench (`ORENZI_POS_DIR`, naming an Orenzi POS checkout, adds the ones that load its
+own grant code):
+
+    python -m pytest orenzi_license/tests/pos_grant_handover_test.py -q
+
 **Tills first.** Version 2 grants are read only by tills built after `0.1.0-pilot.10`: the key goes on the control
 site only after the shops' tills run such a build.
