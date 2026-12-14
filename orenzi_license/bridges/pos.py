@@ -20,7 +20,9 @@ club sites unchanged. It keeps the POS repository free of control-plane code:
 - a new shop: its company, books, tax classes and POS settings made by the POS app's own provisioning, from the
   customer's details on the control plane. It makes no tax class (owner, 2026-12-06: "koi default nahi"): the owner
   picks the shop's rates in the POS app's setup wizard, and nothing can be sold until then. So the bridge also
-  switches the POS app's back office on (`orenzi_pos_backoffice`), where that wizard is.
+  switches the POS app's back office on (`orenzi_pos_backoffice`), where that wizard is, and sets System Settings
+  `default_app` to the POS app, so the owner who sets a password with the login link lands there, not in the
+  ERPNext desk (Orenzi POS signup contract, Task C).
 """
 
 import json
@@ -42,6 +44,9 @@ QUIET_REASONS = frozenset({"grant.no_public_key"})
 NO_CAP = 999  # what "no terminal cap" becomes for the POS app, which wants a whole number
 # the POS app's site_config switch for its back office, where the owner's setup wizard is (ADR 0048, section 1)
 BACKOFFICE_SWITCH = "orenzi_pos_backoffice"
+# Frappe sends a System User who has just set a password to the route of the `add_to_apps_screen` entry named after
+# System Settings `default_app` (frappe/apps.py `get_default_path`, `get_route`): the POS app's is its back office, `/`
+DEFAULT_APP = "orenzi_pos"
 # ERPNext and POS records a suspended shop may not change; Core, Desk and e-mail stay usable so people can sign in
 READ_ONLY_MODULES = (
 	"Orenzi POS", "Accounts", "Selling", "Buying", "Stock", "Setup", "CRM", "Assets", "Manufacturing",
@@ -206,7 +211,25 @@ def initialize(customer: dict) -> dict:
 
 	# the owner picks the shop's tax rates in the back office's wizard; without it nothing can be sold
 	update_site_config(BACKOFFICE_SWITCH, 1)
+	land_on_backoffice()
 	frappe.db.set_single_value("System Settings", "setup_complete", 1)
 	frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1")
 	frappe.db.commit()
 	return {"site": shop.site, "owner": shop.owner_email, "created": True}
+
+
+def land_on_backoffice() -> bool:
+	"""Send whoever sets a password on this site to the POS app's back office, by setting System Settings
+	`default_app`. Only when the POS app has its back office on the apps screen: Frappe finds the route by the entry's
+	name, and with none (a POS app from before it) it would send people to /apps instead of the desk. Writes nothing
+	when it is set already. True when it was written."""
+	try:
+		entries = frappe.get_hooks("add_to_apps_screen", app_name=DEFAULT_APP) or []
+	except Exception:
+		return False  # the POS app's hooks cannot be read: leave Frappe's default as it is
+	if not any(isinstance(entry, dict) and entry.get("name") == DEFAULT_APP for entry in entries):
+		return False
+	if frappe.db.get_single_value("System Settings", "default_app") == DEFAULT_APP:
+		return False
+	frappe.db.set_single_value("System Settings", "default_app", DEFAULT_APP)
+	return True

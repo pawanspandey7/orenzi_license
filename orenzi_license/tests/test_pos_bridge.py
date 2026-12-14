@@ -258,3 +258,77 @@ class TestPosBridge(IntegrationTestCase):
 			with self.assertRaises(frappe.ValidationError, msg=category):
 				self.initialize_with_stand_ins({**customer, "gstin": gstin, "gst_category": category})
 			self.assertEqual((self.specs, self.made), ([], []))
+
+	def run_initialize_on_a_fake_site(self, customer, entries):
+		"""initialize, twice, on a stand-in site that remembers its single values: the POS app's provisioning stood in,
+		and its hooks' `add_to_apps_screen` given as `entries`. Returns both answers, the single values, every single
+		value written and every site_config key written."""
+		from types import ModuleType, SimpleNamespace
+
+		singles, writes, config = {}, [], []
+		shop = SimpleNamespace(site="shop.pos", owner_email="owner@example.test")
+		shop_spec = ModuleType("orenzi_pos.ops.shop_spec")
+		shop_spec.ShopSpecInvalid = type("ShopSpecInvalid", (Exception,), {})
+		shop_spec.parse_shop_spec = lambda spec: shop
+		provision = ModuleType("orenzi_pos.ops.provision")
+		provision.apply = lambda shop, setup_email: singles.update({("POS Shop Settings", "company"): customer["name"]})
+		provision._owner = lambda shop: None
+
+		def set_single(doctype, field, value=None, **kwargs):
+			writes.append((doctype, field, value))
+			singles[(doctype, field)] = value
+
+		def hooks(hook=None, default=None, app_name=None):
+			self.assertEqual((hook, app_name), ("add_to_apps_screen", "orenzi_pos"))
+			if isinstance(entries, Exception):
+				raise entries
+			return entries
+
+		stand_ins = {"orenzi_pos.ops.shop_spec": shop_spec, "orenzi_pos.ops.provision": provision}
+		with (
+			patch.dict("sys.modules", stand_ins),
+			patch("frappe.set_user"),
+			patch("frappe.get_hooks", side_effect=hooks),
+			patch("frappe.db.get_single_value", side_effect=lambda doctype, field, **kw: singles.get((doctype, field))),
+			patch("frappe.db.set_single_value", side_effect=set_single),
+			patch("frappe.db.sql"),
+			patch("frappe.db.commit"),
+			patch("frappe.installer.update_site_config", side_effect=lambda key, value: config.append((key, value))),
+		):
+			answers = (pos.initialize(customer), pos.initialize(customer))
+		return answers, singles, writes, config
+
+	def test_the_owner_who_sets_a_password_lands_on_the_back_office_and_a_second_run_changes_nothing(self):
+		customer = {"name": "Sharma General Store", "contact_email": "owner@example.test", "state_code": "27"}
+		entry = {"name": "orenzi_pos", "route": "/", "title": "Orenzi POS"}
+		(first, second), singles, writes, config = self.run_initialize_on_a_fake_site(customer, [entry])
+		self.assertEqual((first["created"], second["created"]), (True, False))
+		self.assertEqual(singles[("System Settings", "default_app")], "orenzi_pos")
+		# Each written once, by the first run; the second finds the shop set up and leaves it as it is.
+		self.assertEqual(
+			writes, [("System Settings", "default_app", "orenzi_pos"), ("System Settings", "setup_complete", 1)]
+		)
+		self.assertEqual(config, [("orenzi_pos_backoffice", 1)])
+
+	def test_a_pos_app_without_the_back_office_on_the_apps_screen_keeps_frappes_default(self):
+		# Frappe would send the owner to /apps for a default_app with no entry: the desk, as before, is better.
+		customer = {"name": "Sharma General Store", "contact_email": "owner@example.test", "state_code": "27"}
+		for entries in ([], [{"name": "erpnext", "route": "/desk/home"}], ImportError("no orenzi_pos.hooks")):
+			(first, _second), singles, writes, _config = self.run_initialize_on_a_fake_site(customer, entries)
+			self.assertTrue(first["created"], entries)
+			self.assertNotIn(("System Settings", "default_app"), singles, entries)
+			self.assertEqual(writes, [("System Settings", "setup_complete", 1)], entries)
+
+	def test_landing_is_written_only_when_it_is_not_already_set(self):
+		entry = [{"name": "orenzi_pos", "route": "/"}]
+		for held, written in (("orenzi_pos", False), (None, True), ("", True), ("erpnext", True)):
+			with (
+				patch("frappe.get_hooks", return_value=entry),
+				patch("frappe.db.get_single_value", return_value=held),
+				patch("frappe.db.set_single_value") as write,
+			):
+				self.assertIs(pos.land_on_backoffice(), written, held)
+			if written:
+				write.assert_called_once_with("System Settings", "default_app", "orenzi_pos")
+			else:
+				write.assert_not_called()
