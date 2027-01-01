@@ -164,7 +164,9 @@ class TestPosBridge(IntegrationTestCase):
 	def test_a_suspended_shop_cannot_sell_or_change_its_books(self):
 		with patch.object(pos, "installed", return_value=True):
 			self.assertTrue(plan.is_protected("Sales Invoice", "Accounts"))
-			self.assertTrue(plan.is_protected("POS Terminal", "Orenzi POS"))
+			self.assertTrue(plan.is_protected("POS Terminal", "Orenzi POS"))  # an app from before the layers
+			for module in ("Orenzi Core", "Orenzi Retail", "Orenzi Restaurant"):
+				self.assertTrue(plan.is_protected("POS Sync Event", module), module)
 			self.assertTrue(plan.is_protected("Item", "Stock"))
 			self.assertFalse(plan.is_protected("User", "Core"))  # people can still sign in
 			self.assertFalse(plan.is_protected("Plan Snapshot", "Orenzi License"))

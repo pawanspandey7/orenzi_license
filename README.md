@@ -47,10 +47,19 @@ its own plan. The bridge hands it over exactly as it came and reads none of it: 
 Silver includes `e_invoicing` since 2026-12-09 (Orenzi POS ADR 0050 section 5), so the bridge's `SILVER` has it, as
 the control plane's does.
 
+A snapshot may also carry `account`: when the trial ends, the open bill and the notices about it (Orenzi POS ADR
+0055). The bridge hands `{"status", "account"}` to the POS app's `orenzi_pos.core.notices.site.keep_account` in the
+same way; a POS app without it is skipped.
+
+A Suspended or Cancelled shop's site refuses every save in the POS app's modules (`Orenzi Core`, `Orenzi Retail`,
+`Orenzi Restaurant`, and `Orenzi POS` in older apps) and in ERPNext's, sales included, except by Administrator, which
+the scheduled jobs run as. What must still be written there is written without a save, as `store_plan` does.
+
 The bridge's pure tests need no bench (`ORENZI_POS_DIR`, naming an Orenzi POS checkout, adds the ones that load its
 own grant code):
 
-    python -m pytest orenzi_license/tests/pos_grant_handover_test.py -q
+    python -m pytest orenzi_license/tests/pos_grant_handover_test.py \
+        orenzi_license/tests/pos_account_handover_test.py -q
 
 **Tills first.** Version 2 grants are read only by tills built after `0.1.0-pilot.10`: the key goes on the control
 site only after the shops' tills run such a build.
