@@ -17,6 +17,9 @@ club sites unchanged. It keeps the POS repository free of control-plane code:
   plan and till cap above stay the snapshot's own: its retail plan's when the shop runs retail, and for a shop that
   is only a restaurant, its restaurant plan's (Basic as retail, since no restaurant plan has retail's Silver
   features, with the restaurant's tills);
+- the account: a snapshot may carry `account`, the shop's trial, open bill and account notices; with the shop's
+  `status` it is handed to the POS app's `orenzi_pos.core.notices.site.keep_account` (an older POS app without it is
+  skipped), which shows it to the owner (Orenzi POS ADR 0055);
 - a new shop: its company, books, tax classes and POS settings made by the POS app's own provisioning, from the
   customer's details on the control plane. It makes no tax class (owner, 2026-12-06: "koi default nahi"): the owner
   picks the shop's rates in the POS app's setup wizard, and nothing can be sold until then. So the bridge also
@@ -47,9 +50,10 @@ BACKOFFICE_SWITCH = "orenzi_pos_backoffice"
 # Frappe sends a System User who has just set a password to the route of the `add_to_apps_screen` entry named after
 # System Settings `default_app` (frappe/apps.py `get_default_path`, `get_route`): the POS app's is its back office, `/`
 DEFAULT_APP = "orenzi_pos"
-# ERPNext and POS records a suspended shop may not change; Core, Desk and e-mail stay usable so people can sign in
+# ERPNext and POS records a suspended shop may not change; Core, Desk and e-mail stay usable so people can sign in.
+# The POS app's own modules are its three layers; "Orenzi POS" is the one module of apps from before them.
 READ_ONLY_MODULES = (
-	"Orenzi POS", "Accounts", "Selling", "Buying", "Stock", "Setup", "CRM", "Assets", "Manufacturing",
+	"Orenzi Core", "Orenzi Retail", "Orenzi Restaurant", "Orenzi POS", "Accounts", "Selling", "Buying", "Stock", "Setup", "CRM", "Assets", "Manufacturing",
 	"Projects", "Support", "Quality Management", "Maintenance", "Subcontracting", "Regional", "Utilities",
 )  # fmt: skip
 
@@ -113,6 +117,28 @@ def on_plan(data: dict) -> None:
 	update_site_config("orenzi_pos_plan", tier(data.get("features")))
 	update_site_config("orenzi_pos_max_terminals", cap)
 	hand_over_grant(data.get("pos_grant"))
+	hand_over_account(data)
+
+
+def hand_over_account(data: dict) -> None:
+	"""Hand the shop's status and its `account` (trial, open bill, account notices) to the POS app, for the owner's
+	back office. Never raises: what the POS app fails on is logged by its type alone, and the plan stays stored."""
+	if not data.get("account"):
+		return
+	try:
+		from orenzi_pos.core.notices import site
+	except ImportError:
+		return  # a POS app from before notices
+	except Exception as error:
+		frappe.log_error(title="Orenzi POS account not kept", message=type(error).__name__)
+		return
+	keep = getattr(site, "keep_account", None)
+	if not callable(keep):
+		return  # likewise
+	try:
+		keep({"status": data.get("status"), "account": data["account"]})
+	except Exception as error:
+		frappe.log_error(title="Orenzi POS account not kept", message=type(error).__name__)
 
 
 def hand_over_grant(signed) -> None:
